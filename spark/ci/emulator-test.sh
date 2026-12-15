@@ -133,7 +133,7 @@ adb logcat -d -s Spark:D | grep " emote " | tee -a "$OUT/screen.txt"
 adb shell screenrecord --time-limit 8 /sdcard/fling.mp4 &
 REC=$!
 sleep 1
-if [ -n "$T" ]; then
+if false; then  # sendevent is too slow here for a flick; input swipe works
   F="$(down_ev $CX $CY)"
   for k in 1 2 3 4 5 6 7 8; do F="$F; $(move_ev $((CX - k * 55)) $((CY - k * 26)))"; done
   adb shell "$F; $(up_ev)"
