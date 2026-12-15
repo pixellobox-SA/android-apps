@@ -392,6 +392,11 @@ class MascotView(ctx: Context) : View(ctx) {
                     rect.set(ex - er * 0.7f, eyeY - er * 0.9f, ex + er * 0.7f, eyeY + er * 0.4f)
                     c.drawArc(rect, 20f, 140f, false, browPaint)
                 }
+                mood == Mood.WINK && side == 0 && emoteWink > 0.6f -> {
+                    // closed winking eye: a happy curve
+                    rect.set(ex - er * 0.7f, eyeY - er * 0.2f, ex + er * 0.7f, eyeY + er * 1.0f)
+                    c.drawArc(rect, 200f, 140f, false, browPaint)
+                }
                 mood == Mood.DIZZY -> {
                     c.drawCircle(ex, eyeY, er, whitePaint)
                     drawSpiral(c, ex, eyeY, er * 0.78f, t * 9f * (if (side == 0) 1f else -1f))

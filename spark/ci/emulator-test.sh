@@ -53,9 +53,34 @@ if [ -n "$DX" ]; then CX=$((DX + MS / 2)); CY=$((DY + MS / 2)); fi
 shot 4-after-drag
 
 # 4. double-tap her: she should hide, grab the screen, think, then show a bubble
-adb shell "input tap $CX $CY & sleep 0.12; input tap $CX $CY; wait"
-sleep 0.3
 grep_log() { adb logcat -d -s Spark:D | grep " $1" | tail -1; }
+# "input tap" is too slow on the emulator for a double tap, so write raw touch events straight to the touchscreen
+TOUCH=$(adb shell getevent -pl 2>/dev/null | awk '/^add device/{dev=$NF} /ABS_MT_POSITION_X/{print dev; exit}' | tr -d '\r')
+TMAX=$(adb shell getevent -pl "$TOUCH" 2>/dev/null | grep ABS_MT_POSITION_X | grep -o 'max [0-9]*' | awk '{print $2}')
+SW=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1); SWW=${SW%x*}; SHH=${SW#*x}
+echo "touch device: $TOUCH max $TMAX screen $SWW x $SHH" | tee -a "$OUT/screen.txt"
+make_tap() {  # make_tap X Y FILE : one finger down+up as raw input_event structs
+  python3 - "$1" "$2" "$3" "$TMAX" "$SWW" "$SHH" <<'PY'
+import struct, sys
+x, y, f, mx, w, h = sys.argv[1:]
+mx = int(mx or 0)
+X = int(int(x) * mx / (int(w) - 1)) if mx else int(x)
+Y = int(int(y) * mx / (int(h) - 1)) if mx else int(y)
+ev = lambda t, c, v: struct.pack("<qqHHi", 0, 0, t, c, v)
+down = ev(3, 0x2f, 0) + ev(3, 0x39, 7) + ev(3, 0x35, X) + ev(3, 0x36, Y) + ev(3, 0x3a, 50) + ev(1, 0x14a, 1) + ev(0, 0, 0)
+up = ev(3, 0x39, -1) + ev(1, 0x14a, 0) + ev(0, 0, 0)
+open(f + ".down", "wb").write(down); open(f + ".up", "wb").write(up)
+PY
+}
+make_tap $CX $CY /tmp/tap
+adb push /tmp/tap.down /data/local/tmp/tap.down >/dev/null; adb push /tmp/tap.up /data/local/tmp/tap.up >/dev/null
+adb shell "cd /data/local/tmp; cat tap.down > $TOUCH; sleep 0.05; cat tap.up > $TOUCH; sleep 0.1; cat tap.down > $TOUCH; sleep 0.05; cat tap.up > $TOUCH"
+sleep 0.5
+if [ -z "$(grep_log doubletap)" ]; then
+  echo "raw double tap not seen, trying input tap" | tee -a "$OUT/screen.txt"
+  adb shell "input tap $CX $CY & sleep 0.12; input tap $CX $CY; wait"
+  sleep 0.5
+fi
 echo "double tap: $(grep_log doubletap) / $(grep_log emote)" | tee -a "$OUT/screen.txt"
 sleep 1.5
 shot 5-thinking
@@ -99,7 +124,7 @@ adb logcat -d -s Spark:D | grep " emote " | tee -a "$OUT/screen.txt"
 adb shell screenrecord --time-limit 8 /sdcard/fling.mp4 &
 REC=$!
 sleep 1
-adb shell input swipe $CX $CY $((CX - 260)) $((CY - 120)) 60
+adb shell input swipe $CX $CY $((CX - 420)) $((CY - 200)) 150
 sleep 4
 wait $REC
 adb pull /sdcard/fling.mp4 "$OUT/fling.mp4"
@@ -118,12 +143,15 @@ echo "before keyboard: $(grep_log dragend)" | tee -a "$OUT/screen.txt"
 shot 12-low-before-keyboard
 adb shell am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact
 sleep 5
-adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
-adb pull /sdcard/ui.xml "$OUT/ui.xml"
+dump_ui() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/ui.xml" >/dev/null; }
+tap_bounds() { read B1 B2 B3 B4 <<< "$1"; [ -n "$B4" ] && adb shell input tap $(((B1 + B3) / 2)) $(((B2 + B4) / 2)); }
+dump_ui
+# dismiss the "add an account" pop-up if it shows
+C=$(grep -o 'text="CANCEL"[^>]*bounds="[^"]*"' "$OUT/ui.xml" | head -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]*' | tr '\n' ' ')
+if [ -n "$C" ]; then tap_bounds "$C"; sleep 3; dump_ui; fi
 E=$(grep -o 'class="android.widget.EditText"[^>]*bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' "$OUT/ui.xml" | head -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]*' | tr '\n' ' ')
 echo "text box: $E" | tee -a "$OUT/screen.txt"
-read E1 E2 E3 E4 <<< "$E"
-if [ -n "$E4" ]; then adb shell input tap $(((E1 + E3) / 2)) $(((E2 + E4) / 2)); fi
+tap_bounds "$E"
 sleep 4
 shot 13-keyboard-up
 adb shell dumpsys input_method | grep -i "mInputShown\|mIsInputViewShown" | head -3 | tee -a "$OUT/screen.txt"
