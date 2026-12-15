@@ -10,6 +10,9 @@ PKG=za.co.pixello.spark
 shot() { adb exec-out screencap -p > "$OUT/$1.png"; }
 
 adb install -r -g "$APK"
+# switch on the keyboard dodge (accessibility) like a user would in Settings
+adb shell settings put secure enabled_accessibility_services za.co.pixello.spark/za.co.pixello.spark.KeyboardWatcher
+adb shell settings put secure accessibility_enabled 1
 adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow
 adb shell appops set $PKG PROJECT_MEDIA allow
 { adb shell wm size; adb shell wm density; } > "$OUT/screen.txt"
@@ -54,28 +57,20 @@ shot 4-after-drag
 
 # 4. double-tap her: she should hide, grab the screen, think, then show a bubble
 grep_log() { adb logcat -d -s Spark:D | grep " $1" | tail -1; }
-# "input tap" is too slow on the emulator for a double tap, so write raw touch events straight to the touchscreen
-TOUCH=$(adb shell getevent -pl 2>/dev/null | awk '/^add device/{dev=$NF} /ABS_MT_POSITION_X/{print dev; exit}' | tr -d '\r')
-TMAX=$(adb shell getevent -pl "$TOUCH" 2>/dev/null | grep ABS_MT_POSITION_X | grep -o 'max [0-9]*' | awk '{print $2}')
+# "input tap" is too slow on the emulator for a double tap, so send raw touch events with sendevent
+adb shell getevent -pl > "$OUT/getevent.txt" 2>&1
+TOUCHES=$(awk '/^add device/{dev=$NF} /ABS_MT_POSITION_X/{print dev}' "$OUT/getevent.txt" | tr -d '\r' | sort -t t -k2 -n | uniq)
 SW=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1); SWW=${SW%x*}; SHH=${SW#*x}
-echo "touch device: $TOUCH max $TMAX screen $SWW x $SHH" | tee -a "$OUT/screen.txt"
-make_tap() {  # make_tap X Y FILE : one finger down+up as raw input_event structs
-  python3 - "$1" "$2" "$3" "$TMAX" "$SWW" "$SHH" <<'PY'
-import struct, sys
-x, y, f, mx, w, h = sys.argv[1:]
-mx = int(mx or 0)
-X = int(int(x) * mx / (int(w) - 1)) if mx else int(x)
-Y = int(int(y) * mx / (int(h) - 1)) if mx else int(y)
-ev = lambda t, c, v: struct.pack("<qqHHi", 0, 0, t, c, v)
-down = ev(3, 0x2f, 0) + ev(3, 0x39, 7) + ev(3, 0x35, X) + ev(3, 0x36, Y) + ev(3, 0x3a, 50) + ev(1, 0x14a, 1) + ev(0, 0, 0)
-up = ev(3, 0x39, -1) + ev(1, 0x14a, 0) + ev(0, 0, 0)
-open(f + ".down", "wb").write(down); open(f + ".up", "wb").write(up)
-PY
-}
-make_tap $CX $CY /tmp/tap
-adb push /tmp/tap.down /data/local/tmp/tap.down >/dev/null; adb push /tmp/tap.up /data/local/tmp/tap.up >/dev/null
-adb shell "cd /data/local/tmp; cat tap.down > $TOUCH; sleep 0.05; cat tap.up > $TOUCH; sleep 0.1; cat tap.down > $TOUCH; sleep 0.05; cat tap.up > $TOUCH"
-sleep 0.5
+adb shell id | tee -a "$OUT/screen.txt"
+for T in $TOUCHES; do
+  TMAX=$(awk -v d="$T" '/^add device/{on=($NF==d)} on && /ABS_MT_POSITION_X/{for(i=1;i<=NF;i++) if($i=="max") print $(i+1)}' "$OUT/getevent.txt" | tr -d ',\r' | head -1)
+  RX=$((CX * TMAX / (SWW - 1))); RY=$((CY * TMAX / (SHH - 1)))
+  echo "trying $T max $TMAX -> $RX $RY" | tee -a "$OUT/screen.txt"
+  TAP="sendevent $T 3 47 0; sendevent $T 3 57 7; sendevent $T 3 53 $RX; sendevent $T 3 54 $RY; sendevent $T 1 330 1; sendevent $T 0 0 0; sendevent $T 3 57 -1; sendevent $T 1 330 0; sendevent $T 0 0 0"
+  adb shell "$TAP; $TAP" 2>&1 | head -3 | tee -a "$OUT/screen.txt"
+  sleep 1
+  if [ -n "$(grep_log doubletap)" ]; then echo "double tap worked on $T" | tee -a "$OUT/screen.txt"; break; fi
+done
 if [ -z "$(grep_log doubletap)" ]; then
   echo "raw double tap not seen, trying input tap" | tee -a "$OUT/screen.txt"
   adb shell "input tap $CX $CY & sleep 0.12; input tap $CX $CY; wait"

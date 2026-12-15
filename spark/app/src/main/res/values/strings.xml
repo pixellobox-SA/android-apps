@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="keyboard_watcher_label">Spark keyboard dodge</string>
+    <string name="keyboard_watcher_desc">Lets Spark see when the on-screen keyboard is open and where it is, so she can stay in the top half of the screen and keep off the keys. It only checks whether a keyboard window is showing. It doesn\'t read what you type or what is on screen.</string>
+</resources>

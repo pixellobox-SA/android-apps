@@ -397,7 +397,7 @@ class BuddyService : Service() {
                 val h = ins.getInsets(WindowInsets.Type.ime()).bottom
                 val up = ins.isVisible(WindowInsets.Type.ime()) && h > 0
                 if (up) insetsWork = true
-                if (insetsWork) setKeyboard(up, "insets $h")
+                if (insetsWork && KeyboardWatcher.instance == null) setKeyboard(up, "insets $h")
             }
             v.onApplyWindowInsets(ins)
         }
@@ -407,9 +407,15 @@ class BuddyService : Service() {
             val full = screen().heightPixels
             val hidden = full - r.bottom
             // older phones: the strip's visible frame shrinks above the keyboard
-            if (!insetsWork) setKeyboard(hidden > full * 0.2f, "frame $hidden")
+            if (!insetsWork && KeyboardWatcher.instance == null) setKeyboard(hidden > full * 0.2f, "frame $hidden")
         }
         try { wm.addView(probe, p); probeAdded = true } catch (e: Exception) { }
+        if (KeyboardWatcher.keyboardTop >= 0) setKeyboard(true, "watcher at start")
+    }
+
+    /** Called by KeyboardWatcher (accessibility) with the keyboard's top edge, or -1 when it closes. */
+    fun onKeyboardFromWatcher(top: Int) {
+        main.post { setKeyboard(top >= 0, "watcher $top") }
     }
 
     private fun setKeyboard(up: Boolean, why: String) {

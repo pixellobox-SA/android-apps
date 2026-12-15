@@ -28,6 +28,7 @@ class MainActivity : Activity() {
     private lateinit var modelField: EditText
     private lateinit var keyBox: LinearLayout
     private lateinit var wanderBox: CheckBox
+    private lateinit var keyboardBtn: Button
     private var currentMode = Prefs.MODE_CLAUDE_APP
     private val d by lazy { resources.displayMetrics.density }
     private fun dp(v: Int) = (v * d).toInt()
@@ -66,6 +67,10 @@ class MainActivity : Activity() {
 
         wanderBox = CheckBox(this).apply { text = "Let her wander around the screen by herself" }
         root.addView(wanderBox)
+
+        keyboardBtn = Button(this).apply { setOnClickListener { openKeyboardSetting() } }
+        root.addView(keyboardBtn)
+        root.addView(text("So she keeps off the keyboard: tap the button above, open \"Spark keyboard dodge\" (it may be under Downloaded apps or Installed services) and switch it on. It only checks whether a keyboard is open.", 13f).apply { setTextColor(Color.GRAY) })
 
         root.addView(Button(this).apply { text = "Start Spark"; setOnClickListener { start() } })
         root.addView(Button(this).apply { text = "Stop Spark"; setOnClickListener { stop() } })
@@ -133,6 +138,16 @@ class MainActivity : Activity() {
     private fun saveAll() {
         saveFields(currentMode)
         Prefs.p(this).edit().putInt("mode", currentMode).putBoolean("wander", wanderBox.isChecked).apply()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        keyboardBtn.text = if (KeyboardWatcher.isEnabled(this)) "Keyboard dodge: ON ✓" else "Turn on keyboard dodge"
+    }
+
+    private fun openKeyboardSetting() {
+        Toast.makeText(this, "Find \"Spark keyboard dodge\" and switch it on.", Toast.LENGTH_LONG).show()
+        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
     }
 
     override fun onPause() {
