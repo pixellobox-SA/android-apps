@@ -9,6 +9,7 @@ APK=app/build/outputs/apk/debug/app-debug.apk
 PKG=za.co.pixello.spark
 shot() { adb exec-out screencap -p > "$OUT/$1.png"; }
 
+adb root >/dev/null 2>&1; sleep 4; adb wait-for-device
 adb install -r -g "$APK"
 # switch on the keyboard dodge (accessibility) like a user would in Settings
 adb shell settings put secure enabled_accessibility_services za.co.pixello.spark/za.co.pixello.spark.KeyboardWatcher
@@ -57,19 +58,22 @@ shot 4-after-drag
 
 # 4. double-tap her: she should hide, grab the screen, think, then show a bubble
 grep_log() { adb logcat -d -s Spark:D | grep " $1" | tail -1; }
-# "input tap" is too slow on the emulator for a double tap, so send raw touch events with sendevent
+# "input tap" is too slow on the emulator for a double tap, so send raw touch events with sendevent (needs adb root)
 adb shell getevent -pl > "$OUT/getevent.txt" 2>&1
-TOUCHES=$(awk '/^add device/{dev=$NF} /ABS_MT_POSITION_X/{print dev}' "$OUT/getevent.txt" | tr -d '\r' | sort -t t -k2 -n | uniq)
 SW=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1); SWW=${SW%x*}; SHH=${SW#*x}
 adb shell id | tee -a "$OUT/screen.txt"
-for T in $TOUCHES; do
-  TMAX=$(awk -v d="$T" '/^add device/{on=($NF==d)} on && /ABS_MT_POSITION_X/{for(i=1;i<=NF;i++) if($i=="max") print $(i+1)}' "$OUT/getevent.txt" | tr -d ',\r' | head -1)
-  RX=$((CX * TMAX / (SWW - 1))); RY=$((CY * TMAX / (SHH - 1)))
-  echo "trying $T max $TMAX -> $RX $RY" | tee -a "$OUT/screen.txt"
-  TAP="sendevent $T 3 47 0; sendevent $T 3 57 7; sendevent $T 3 53 $RX; sendevent $T 3 54 $RY; sendevent $T 1 330 1; sendevent $T 0 0 0; sendevent $T 3 57 -1; sendevent $T 1 330 0; sendevent $T 0 0 0"
-  adb shell "$TAP; $TAP" 2>&1 | head -3 | tee -a "$OUT/screen.txt"
-  sleep 1
-  if [ -n "$(grep_log doubletap)" ]; then echo "double tap worked on $T" | tee -a "$OUT/screen.txt"; break; fi
+TMAX=32767
+rx() { echo $(( $1 * TMAX / (SWW - 1) )); }
+ry() { echo $(( $1 * TMAX / (SHH - 1) )); }
+down_ev() { echo "sendevent $T 3 47 0; sendevent $T 3 57 7; sendevent $T 3 53 $(rx $1); sendevent $T 3 54 $(ry $2); sendevent $T 1 330 1; sendevent $T 0 0 0"; }
+move_ev() { echo "sendevent $T 3 53 $(rx $1); sendevent $T 3 54 $(ry $2); sendevent $T 0 0 0"; }
+up_ev() { echo "sendevent $T 3 57 -1; sendevent $T 1 330 0; sendevent $T 0 0 0"; }
+T=""
+for D in $(awk '/^add device/{dev=$NF} /ABS_MT_POSITION_X/{print dev}' "$OUT/getevent.txt" | tr -d '\r'); do
+  TAP="$(T=$D; down_ev $CX $CY); $(T=$D; up_ev)"
+  adb shell "$TAP; $TAP" 2>&1 | head -1 | tee -a "$OUT/screen.txt"
+  sleep 1.5
+  if [ -n "$(grep_log doubletap)" ]; then T=$D; echo "double tap worked on $T" | tee -a "$OUT/screen.txt"; break; fi
 done
 if [ -z "$(grep_log doubletap)" ]; then
   echo "raw double tap not seen, trying input tap" | tee -a "$OUT/screen.txt"
@@ -119,7 +123,13 @@ adb logcat -d -s Spark:D | grep " emote " | tee -a "$OUT/screen.txt"
 adb shell screenrecord --time-limit 8 /sdcard/fling.mp4 &
 REC=$!
 sleep 1
-adb shell input swipe $CX $CY $((CX - 420)) $((CY - 200)) 150
+if [ -n "$T" ]; then
+  F="$(down_ev $CX $CY)"
+  for k in 1 2 3 4 5 6 7 8; do F="$F; $(move_ev $((CX - k * 55)) $((CY - k * 26)))"; done
+  adb shell "$F; $(up_ev)"
+else
+  adb shell input swipe $CX $CY $((CX - 420)) $((CY - 200)) 150
+fi
 sleep 4
 wait $REC
 adb pull /sdcard/fling.mp4 "$OUT/fling.mp4"
@@ -140,13 +150,15 @@ adb shell am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/con
 sleep 5
 dump_ui() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/ui.xml" >/dev/null; }
 tap_bounds() { read B1 B2 B3 B4 <<< "$1"; [ -n "$B4" ] && adb shell input tap $(((B1 + B3) / 2)) $(((B2 + B4) / 2)); }
-dump_ui
-# dismiss the "add an account" pop-up if it shows
-C=$(grep -o 'text="CANCEL"[^>]*bounds="[^"]*"' "$OUT/ui.xml" | head -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]*' | tr '\n' ' ')
-if [ -n "$C" ]; then tap_bounds "$C"; sleep 3; dump_ui; fi
-E=$(grep -o 'class="android.widget.EditText"[^>]*bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' "$OUT/ui.xml" | head -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]*' | tr '\n' ' ')
-echo "text box: $E" | tee -a "$OUT/screen.txt"
-tap_bounds "$E"
+for try in 1 2 3 4 5; do
+  dump_ui
+  C=$(grep -o 'text="CANCEL"[^>]*bounds="[^"]*"' "$OUT/ui.xml" | head -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]*' | tr '\n' ' ')
+  E=$(grep -o 'class="android.widget.EditText"[^>]*bounds="[^"]*"' "$OUT/ui.xml" | head -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]*' | tr '\n' ' ')
+  echo "try $try: popup [$C] text box [$E]" | tee -a "$OUT/screen.txt"
+  if [ -n "$C" ]; then tap_bounds "$C"; sleep 4; continue; fi
+  if [ -n "$E" ]; then tap_bounds "$E"; break; fi
+  sleep 3
+done
 sleep 4
 shot 13-keyboard-up
 adb shell dumpsys input_method | grep -i "mInputShown\|mIsInputViewShown" | head -3 | tee -a "$OUT/screen.txt"
