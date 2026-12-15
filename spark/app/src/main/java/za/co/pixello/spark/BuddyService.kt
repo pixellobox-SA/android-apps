@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -20,11 +21,15 @@ import android.util.DisplayMetrics
 import android.view.Choreographer
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.random.Random
@@ -62,6 +67,22 @@ class BuddyService : Service() {
     private var dragging = false
     private var lastFrameNs = 0L
 
+    // flinging: she keeps flying after you let go, slowing down and bouncing off the edges
+    private var flingVx = 0f
+    private var flingVy = 0f
+    private var flinging = false
+
+    // taps: one tap plays the next expression, a double tap makes her look at the screen
+    private var emoteIndex = 0
+    private var pendingTap: Runnable? = null
+    private var lastTapUpMs = 0L
+
+    // on-screen keyboard: while it is up she stays in the top half
+    private lateinit var probe: View
+    private var probeAdded = false
+    private var keyboardUp = false
+    private var insetsWork = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -69,7 +90,7 @@ class BuddyService : Service() {
         instance = this
         wm = getSystemService(WindowManager::class.java)
         grabber = ScreenGrabber(this) {
-            main.post { if (shown) say("I lost sight of your screen. Tap me and allow it again.") }
+            main.post { if (shown) say("I lost sight of your screen. Double-tap me and allow it again.") }
         }
     }
 
@@ -102,7 +123,7 @@ class BuddyService : Service() {
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_spark)
             .setContentTitle("Spark is floating")
-            .setContentText("Tap her to look at your screen")
+            .setContentText("Double-tap her to look at your screen")
             .setContentIntent(openPi)
             .setOngoing(true)
             .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_spark), "Stop Spark", stopPi).build())
@@ -136,6 +157,7 @@ class BuddyService : Service() {
         android.util.Log.d("Spark", "mascot ${mp.x} ${mp.y} ${mascot.sizePx}")
         setupTouch()
         buildBubble()
+        addKeyboardProbe()
         shown = true
         mascot.mood = MascotView.Mood.HAPPY
         Choreographer.getInstance().postFrameCallback(frame)
@@ -245,18 +267,25 @@ class BuddyService : Service() {
 
     private fun setupTouch() {
         val slop = ViewConfiguration.get(this).scaledTouchSlop
+        val doubleTapMs = 350L
         var downX = 0f; var downY = 0f; var startX = 0f; var startY = 0f
+        var tracker: VelocityTracker? = null
         mascot.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.rawX; downY = e.rawY; startX = x; startY = y
                     dragging = false
+                    flinging = false
+                    tracker?.recycle()
+                    tracker = VelocityTracker.obtain()
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    trackRaw(tracker, e)
                     val dx = e.rawX - downX; val dy = e.rawY - downY
                     if (!dragging && hypot(dx, dy) > slop) {
                         dragging = true
                         targetX = Float.NaN
+                        cancelPendingTap()
                         hideBubble()
                         if (!busy) mascot.mood = MascotView.Mood.SURPRISED
                     }
@@ -267,26 +296,129 @@ class BuddyService : Service() {
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    trackRaw(tracker, e)
                     if (dragging) {
                         dragging = false
-                        android.util.Log.d("Spark", "dragend ${x.toInt()} ${y.toInt()}")
-                        if (!busy) mascot.mood = MascotView.Mood.HAPPY
+                        val t = tracker
+                        var speed = 0f
+                        if (t != null) {
+                            t.computeCurrentVelocity(1000)
+                            flingVx = t.xVelocity; flingVy = t.yVelocity
+                            speed = hypot(flingVx, flingVy)
+                        }
+                        android.util.Log.d("Spark", "dragend speed ${speed.toInt()} ${x.toInt()} ${y.toInt()}")
+                        if (speed > 550f * d) {
+                            val cap = 7000f * d
+                            if (speed > cap) { flingVx *= cap / speed; flingVy *= cap / speed }
+                            flinging = true
+                            if (!busy) mascot.mood = MascotView.Mood.SURPRISED
+                        } else {
+                            if (!busy) mascot.mood = MascotView.Mood.HAPPY
+                        }
                         wanderWait = 15f + rand.nextFloat() * 20f
                     } else if (e.actionMasked == MotionEvent.ACTION_UP) {
-                        onTap()
+                        val now = android.os.SystemClock.uptimeMillis()
+                        if (pendingTap != null && now - lastTapUpMs < doubleTapMs) {
+                            cancelPendingTap()
+                            android.util.Log.d("Spark", "doubletap")
+                            onTap()
+                        } else {
+                            lastTapUpMs = now
+                            val r = Runnable { pendingTap = null; nextEmote() }
+                            pendingTap = r
+                            main.postDelayed(r, doubleTapMs)
+                        }
                     }
+                    tracker?.recycle(); tracker = null
                 }
             }
             true
         }
     }
 
+    /** Velocity in screen coordinates (her window moves under the finger, so view coordinates don't work). */
+    private fun trackRaw(t: VelocityTracker?, e: MotionEvent) {
+        if (t == null) return
+        val ev = MotionEvent.obtain(e)
+        ev.setLocation(e.rawX, e.rawY)
+        t.addMovement(ev)
+        ev.recycle()
+    }
+
+    private fun cancelPendingTap() {
+        pendingTap?.let { main.removeCallbacks(it) }
+        pendingTap = null
+    }
+
+    /** Single tap: play the next expression. */
+    private fun nextEmote() {
+        if (busy) return
+        val m = MascotView.TAP_EMOTES[emoteIndex % MascotView.TAP_EMOTES.size]
+        emoteIndex++
+        android.util.Log.d("Spark", "emote $m")
+        mascot.emote(m)
+    }
+
     private fun clamp() {
         val s = screen()
         val size = mascot.sizePx
         x = x.coerceIn(-size * 0.2f, s.widthPixels - size * 0.8f)
-        y = y.coerceIn(0f, s.heightPixels - size * 0.9f)
+        y = y.coerceIn(0f, maxY())
     }
+
+    /** Lowest top edge she may have: the bottom of the screen, or the middle while the keyboard is up. */
+    private fun maxY(): Float {
+        val s = screen()
+        val size = mascot.sizePx
+        return if (keyboardUp) s.heightPixels * 0.5f - size * 0.85f else s.heightPixels - size * 0.9f
+    }
+
+    // ---------------------------------------------------------------- keyboard
+
+    /**
+     * A 1-pixel-wide, see-through, untouchable strip down the side of the screen.
+     * When an on-screen keyboard (e.g. Gboard) opens in any app, Android tells this strip,
+     * so we know to keep Spark in the top half.
+     */
+    private fun addKeyboardProbe() {
+        probe = View(this)
+        val p = WindowManager.LayoutParams(
+            1, WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            @Suppress("DEPRECATION")
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        }
+        probe.setOnApplyWindowInsetsListener { v, ins ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val h = ins.getInsets(WindowInsets.Type.ime()).bottom
+                val up = ins.isVisible(WindowInsets.Type.ime()) && h > 0
+                if (up) insetsWork = true
+                if (insetsWork) setKeyboard(up, "insets $h")
+            }
+            v.onApplyWindowInsets(ins)
+        }
+        probe.viewTreeObserver.addOnGlobalLayoutListener {
+            val r = Rect()
+            probe.getWindowVisibleDisplayFrame(r)
+            val full = screen().heightPixels
+            val hidden = full - r.bottom
+            // older phones: the strip's visible frame shrinks above the keyboard
+            if (!insetsWork) setKeyboard(hidden > full * 0.2f, "frame $hidden")
+        }
+        try { wm.addView(probe, p); probeAdded = true } catch (e: Exception) { }
+    }
+
+    private fun setKeyboard(up: Boolean, why: String) {
+        if (up == keyboardUp) return
+        keyboardUp = up
+        android.util.Log.d("Spark", "keyboard ${if (up) "up" else "down"} ($why)")
+        if (up && !targetX.isNaN() && targetY > maxY()) targetY = maxY()
+    }
+
 
     // ---------------------------------------------------------------- wandering
 
@@ -301,6 +433,17 @@ class BuddyService : Service() {
     }
 
     private fun step(dt: Float) {
+        if (!dragging && flinging) { flingStep(dt); return }
+        if (!dragging && y > maxY() + 1f) {
+            // keyboard just opened under her: float up out of the way
+            val lim = maxY()
+            y -= min(y - lim, (y - lim) * dt * 9f + 600f * d * dt)
+            if (y <= lim + 1f) android.util.Log.d("Spark", "keyboard-escape ${x.toInt()} ${y.toInt()}")
+            applyPos()
+            wm.updateViewLayout(mascot, mp)
+            if (bubbleShown) { positionBubble(); try { wm.updateViewLayout(bubble, bp) } catch (e: Exception) { } }
+            return
+        }
         if (dragging || busy || bubbleShown || !Prefs.wander(this)) { mascot.winX = x; mascot.winY = y; return }
         if (targetX.isNaN()) {
             wanderWait -= dt
@@ -308,7 +451,7 @@ class BuddyService : Service() {
                 val s = screen()
                 val size = mascot.sizePx
                 targetX = rand.nextFloat() * (s.widthPixels - size)
-                targetY = s.heightPixels * (0.15f + rand.nextFloat() * 0.65f)
+                targetY = (s.heightPixels * (0.15f + rand.nextFloat() * 0.65f)).coerceAtMost(maxY())
             }
             mascot.winX = x; mascot.winY = y
             return
@@ -329,6 +472,29 @@ class BuddyService : Service() {
         wm.updateViewLayout(mascot, mp)
     }
 
+    private fun flingStep(dt: Float) {
+        val s = screen()
+        val size = mascot.sizePx
+        x += flingVx * dt
+        y += flingVy * dt
+        val minX = -size * 0.2f; val maxX = s.widthPixels - size * 0.8f
+        val minY = 0f; val maxYv = maxY()
+        val bounce = 0.55f
+        if (x < minX) { x = minX; flingVx = abs(flingVx) * bounce }
+        if (x > maxX) { x = maxX; flingVx = -abs(flingVx) * bounce }
+        if (y < minY) { y = minY; flingVy = abs(flingVy) * bounce }
+        if (y > maxYv) { y = maxYv; flingVy = -abs(flingVy) * bounce }
+        val drag = exp(-2.4f * dt)
+        flingVx *= drag; flingVy *= drag
+        applyPos()
+        wm.updateViewLayout(mascot, mp)
+        if (hypot(flingVx, flingVy) < 45f * d) {
+            flinging = false
+            android.util.Log.d("Spark", "flingend ${x.toInt()} ${y.toInt()}")
+            if (!busy) mascot.mood = MascotView.Mood.HAPPY
+        }
+    }
+
     // ---------------------------------------------------------------- thinking
 
     fun onTap() {
@@ -339,6 +505,7 @@ class BuddyService : Service() {
             return
         }
         busy = true
+        flinging = false
         targetX = Float.NaN
         hideBubble()
         mascot.visibility = View.INVISIBLE   // step out of the shot for a moment
@@ -349,7 +516,7 @@ class BuddyService : Service() {
             if (shot == null) {
                 busy = false
                 mascot.mood = MascotView.Mood.SURPRISED
-                say("I couldn't see anything. Tap me again?")
+                say("I couldn't see anything. Double-tap me again?")
                 return@postDelayed
             }
             Chat.start(shot)
@@ -377,7 +544,9 @@ class BuddyService : Service() {
         shown = false
         Choreographer.getInstance().removeFrameCallback(frame)
         hideBubble()
+        main.removeCallbacksAndMessages(null)
         try { wm.removeView(mascot) } catch (e: Exception) { }
+        if (probeAdded) try { wm.removeView(probe) } catch (e: Exception) { }
         grabber.shutdown()
         instance = null
         super.onDestroy()

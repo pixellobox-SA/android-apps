@@ -79,7 +79,7 @@ class ReplyActivity : Activity() {
     private fun render(thinking: Boolean = false) {
         log.removeAllViews()
         val turns = Chat.snapshot()
-        if (turns.isEmpty()) addLine(false, "Hi! Tap me while I'm floating over something and I'll have a look.")
+        if (turns.isEmpty()) addLine(false, "Hi! Double-tap me while I'm floating over something and I'll have a look.")
         turns.forEachIndexed { i, t ->
             if (i == 0 && t.fromUser && Chat.shot != null) addLine(true, "📸 (showed Spark the screen)")
             else addLine(t.fromUser, t.text)

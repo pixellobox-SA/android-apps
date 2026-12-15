@@ -46,7 +46,7 @@ class MainActivity : Activity() {
             text = "Spark"; textSize = 30f; gravity = Gravity.CENTER
             setTextColor(Color.rgb(201, 98, 63)); setTypeface(typeface, android.graphics.Typeface.BOLD)
         })
-        root.addView(text("Your floating screen buddy. Tap her and she looks at the screen she's floating over. Drag her around. Tap her speech bubble to reply.", 15f))
+        root.addView(text("Your floating screen buddy. Double-tap her and she looks at the screen she's floating over. Tap once to see her expressions. Drag her around, or flick her across the screen. Tap her speech bubble to reply.", 15f))
 
         root.addView(text("\nHow should Spark answer?", 17f, bold = true))
         modeGroup = RadioGroup(this)

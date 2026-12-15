@@ -52,8 +52,11 @@ read DX DY <<< "$D"
 if [ -n "$DX" ]; then CX=$((DX + MS / 2)); CY=$((DY + MS / 2)); fi
 shot 4-after-drag
 
-# 4. tap her: she should hide, grab the screen, think, then show a bubble
-adb shell input tap $CX $CY
+# 4. double-tap her: she should hide, grab the screen, think, then show a bubble
+adb shell "input tap $CX $CY & sleep 0.12; input tap $CX $CY; wait"
+sleep 0.3
+grep_log() { adb logcat -d -s Spark:D | grep " $1" | tail -1; }
+echo "double tap: $(grep_log doubletap) / $(grep_log emote)" | tee -a "$OUT/screen.txt"
 sleep 1.5
 shot 5-thinking
 sleep 9
@@ -72,6 +75,63 @@ if [ -n "$BX" ]; then
   sleep 1
   shot 8-typed
 fi
+
+# 6. close the reply box, go home and single-tap through all her expressions
+adb shell input keyevent KEYCODE_BACK
+sleep 1
+adb shell input keyevent KEYCODE_HOME
+sleep 3
+shot 9-back-home
+adb shell screenrecord --time-limit 30 /sdcard/emotes.mp4 &
+REC=$!
+sleep 2
+for i in 1 2 3 4 5 6 7 8 9; do
+  adb shell input tap $CX $CY
+  sleep 1.2
+  shot "10-emote-$i"
+  sleep 1.6
+done
+wait $REC
+adb pull /sdcard/emotes.mp4 "$OUT/emotes.mp4"
+adb logcat -d -s Spark:D | grep " emote " | tee -a "$OUT/screen.txt"
+
+# 7. flick her: she should keep flying after the finger lets go
+adb shell screenrecord --time-limit 8 /sdcard/fling.mp4 &
+REC=$!
+sleep 1
+adb shell input swipe $CX $CY $((CX - 260)) $((CY - 120)) 60
+sleep 4
+wait $REC
+adb pull /sdcard/fling.mp4 "$OUT/fling.mp4"
+echo "fling: $(grep_log dragend) -> $(grep_log flingend)" | tee -a "$OUT/screen.txt"
+F=$(grep_log flingend | awk '{print $(NF-1), $NF}')
+read FX FY <<< "$F"
+if [ -n "$FX" ]; then CX=$((FX + MS / 2)); CY=$((FY + MS / 2)); fi
+shot 11-after-fling
+
+# 8. keyboard: put her low on the screen, open a text box in another app, she should float up
+H=$(adb shell wm size | grep -o '[0-9]*$' | tail -1)
+W=$(adb shell wm size | grep -o '[0-9]*x' | tail -1 | tr -d x)
+adb shell input swipe $CX $CY $((W / 2)) $((H * 82 / 100)) 2500
+sleep 2
+echo "before keyboard: $(grep_log dragend)" | tee -a "$OUT/screen.txt"
+shot 12-low-before-keyboard
+adb shell am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact
+sleep 5
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+adb pull /sdcard/ui.xml "$OUT/ui.xml"
+E=$(grep -o 'class="android.widget.EditText"[^>]*bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' "$OUT/ui.xml" | head -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]*' | tr '\n' ' ')
+echo "text box: $E" | tee -a "$OUT/screen.txt"
+read E1 E2 E3 E4 <<< "$E"
+if [ -n "$E4" ]; then adb shell input tap $(((E1 + E3) / 2)) $(((E2 + E4) / 2)); fi
+sleep 4
+shot 13-keyboard-up
+adb shell dumpsys input_method | grep -i "mInputShown\|mIsInputViewShown" | head -3 | tee -a "$OUT/screen.txt"
+echo "keyboard: $(grep_log 'keyboard ') / $(grep_log keyboard-escape)" | tee -a "$OUT/screen.txt"
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+echo "keyboard after back: $(grep_log 'keyboard ')" | tee -a "$OUT/screen.txt"
+shot 14-keyboard-down
 
 adb logcat -d -s Spark:D AndroidRuntime:E ActivityManager:W > "$OUT/logcat-spark.txt"
 adb logcat -d > "$OUT/logcat-full.txt"
