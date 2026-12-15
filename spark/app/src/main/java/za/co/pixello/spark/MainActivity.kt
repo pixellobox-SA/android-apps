@@ -86,7 +86,17 @@ class MainActivity : Activity() {
 
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 3)
 
-        // Used by the automated emulator test: adb ... --ez autostart true --ei mode 2 --es key test
+        handleAutostart(intent)
+    }
+
+    override fun onNewIntent(newIntent: Intent) {
+        super.onNewIntent(newIntent)
+        setIntent(newIntent)
+        handleAutostart(newIntent)
+    }
+
+    // Used by the automated emulator test: adb ... --ez autostart true --ei mode 2 --es key test
+    private fun handleAutostart(intent: Intent) {
         if (intent.getBooleanExtra("autostart", false)) {
             if (intent.hasExtra("mode")) {
                 currentMode = intent.getIntExtra("mode", Prefs.MODE_CLAUDE_APP)

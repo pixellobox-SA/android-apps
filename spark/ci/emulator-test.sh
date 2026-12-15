@@ -21,7 +21,7 @@ sleep 6
 shot 1-settings
 
 # 2. start Spark (Gemini mode with a fake key, so we test capture + network + bubble)
-adb shell am start -n $PKG/.MainActivity --ez autostart true --ei mode 2 --es key fake-test-key --ez wander false
+adb shell am start -S -n $PKG/.MainActivity --ez autostart true --ei mode 2 --es key fake-test-key --ez wander false
 sleep 8
 shot 2-after-start
 adb shell input keyevent KEYCODE_HOME
