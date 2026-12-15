@@ -1,0 +1,91 @@
+name: Spark - build, test, release
+
+on:
+  push:
+    branches: ["**"]
+    paths: ["spark/**", ".github/workflows/spark.yml"]
+    tags: ["spark-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    working-directory: spark
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - name: Build the APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spark-apk
+          path: spark/app/build/outputs/apk/debug/app-debug.apk
+
+  emulator-test:
+    needs: build
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: spark-apk
+          path: spark/app/build/outputs/apk/debug
+      - name: Enable KVM
+        working-directory: .
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          disable-animations: false
+          working-directory: spark
+          script: bash ci/emulator-test.sh
+      - name: Save test results to the spark-test-results branch
+        if: always()
+        working-directory: spark
+        run: |
+          cd test-results
+          git init -q -b spark-test-results
+          git config user.name "spark-ci"
+          git config user.email "spark-ci@users.noreply.github.com"
+          echo "run ${{ github.run_number }} on ${{ github.sha }}" > RUN.txt
+          git add -A
+          git commit -qm "Spark test results run ${{ github.run_number }}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" spark-test-results
+
+  release:
+    needs: build
+    if: ${{ startsWith(github.ref, 'refs/tags/spark-v') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: spark-apk
+          path: out
+      - name: Rename APK
+        working-directory: .
+        run: mv out/app-debug.apk out/Spark.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Spark ${{ github.ref_name }}
+          body: "Tap Spark.apk below on your phone to download and install."
+          files: out/Spark.apk

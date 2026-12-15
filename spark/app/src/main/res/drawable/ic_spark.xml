@@ -1,0 +1,25 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- wavy ribbon rays -->
+    <path
+        android:strokeColor="#D97757"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:pathData="M54,40 Q62,26 52,12 M66,46 Q82,40 88,26 M68,58 Q84,62 96,56 M62,68 Q72,84 84,88 M50,70 Q44,86 52,98 M42,64 Q26,70 18,84 M40,52 Q24,48 12,54 M44,42 Q34,28 22,22" />
+    <!-- body -->
+    <path
+        android:fillColor="#DE7C5A"
+        android:pathData="M54,54m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0" />
+    <!-- eyes -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#2B1A12"
+        android:strokeWidth="1.5"
+        android:pathData="M45,50m-9,0a9,9 0,1 1,18 0a9,9 0,1 1,-18 0 M63,50m-9,0a9,9 0,1 1,18 0a9,9 0,1 1,-18 0" />
+    <path
+        android:fillColor="#2B1A12"
+        android:pathData="M46,53m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0 M64,53m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
+</vector>
