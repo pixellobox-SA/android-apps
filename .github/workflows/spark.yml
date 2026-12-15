@@ -28,7 +28,11 @@ jobs:
       - name: Build the APK
         run: |
           set -o pipefail
-          gradle assembleDebug --no-daemon --console=plain 2>&1 | tee build.log
+          for try in 1 2 3; do
+            gradle assembleDebug --no-daemon --console=plain 2>&1 | tee build.log && exit 0
+            echo "Build attempt $try failed (often a temporary download limit), retrying in 60s"; sleep 60
+          done
+          exit 1
       - name: Save build log on failure
         if: failure()
         run: |
