@@ -68,12 +68,22 @@ ry() { echo $(( $1 * TMAX / (SHH - 1) )); }
 down_ev() { echo "sendevent $T 3 47 0; sendevent $T 3 57 7; sendevent $T 3 53 $(rx $1); sendevent $T 3 54 $(ry $2); sendevent $T 3 58 80; sendevent $T 3 48 6; sendevent $T 1 330 1; sendevent $T 0 0 0"; }
 move_ev() { echo "sendevent $T 3 53 $(rx $1); sendevent $T 3 54 $(ry $2); sendevent $T 0 0 0"; }
 up_ev() { echo "sendevent $T 3 57 -1; sendevent $T 1 330 0; sendevent $T 0 0 0"; }
+# write both taps as raw input_event structs in one go (sendevent is too slow: ~1 s per tap here)
+python3 - "$(rx $CX)" "$(ry $CY)" <<'PY'
+import struct, sys
+X, Y = int(sys.argv[1]), int(sys.argv[2])
+ev = lambda t, c, v: struct.pack("<qqHHi", 0, 0, t, c, v)
+down = ev(3, 47, 0) + ev(3, 57, 7) + ev(3, 53, X) + ev(3, 54, Y) + ev(3, 58, 80) + ev(3, 48, 6) + ev(1, 330, 1) + ev(0, 0, 0)
+up = ev(3, 57, -1) + ev(1, 330, 0) + ev(0, 0, 0)
+open("/tmp/tap.down", "wb").write(down); open("/tmp/tap.up", "wb").write(up)
+PY
+adb push /tmp/tap.down /data/local/tmp/tap.down >/dev/null; adb push /tmp/tap.up /data/local/tmp/tap.up >/dev/null
 T=""
 for D in $(awk '/^add device/{dev=$NF} /ABS_MT_POSITION_X/{print dev}' "$OUT/getevent.txt" | tr -d '\r'); do
-  TAP="$(T=$D; down_ev $CX $CY); $(T=$D; up_ev)"
-  adb shell "$TAP; $TAP" 2>&1 | head -1 | tee -a "$OUT/screen.txt"
+  adb shell "cd /data/local/tmp; cat tap.down > $D; sleep 0.04; cat tap.up > $D; sleep 0.08; cat tap.down > $D; sleep 0.04; cat tap.up > $D" 2>&1 | head -1 | tee -a "$OUT/screen.txt"
   sleep 1.5
   if [ -n "$(grep_log doubletap)" ]; then T=$D; echo "double tap worked on $T" | tee -a "$OUT/screen.txt"; break; fi
+  if [ -n "$(grep_log emote)" ]; then T=$D; echo "taps land on $T but were not a double tap" | tee -a "$OUT/screen.txt"; break; fi
 done
 if [ -z "$(grep_log doubletap)" ]; then
   echo "raw double tap not seen, trying input tap" | tee -a "$OUT/screen.txt"
@@ -146,6 +156,11 @@ adb shell input swipe $CX $CY $((W / 2)) $((H * 82 / 100)) 2500
 sleep 2
 echo "before keyboard: $(grep_log dragend)" | tee -a "$OUT/screen.txt"
 shot 12-low-before-keyboard
+adb shell settings put secure enabled_accessibility_services za.co.pixello.spark/za.co.pixello.spark.KeyboardWatcher
+adb shell settings put secure accessibility_enabled 1
+sleep 3
+echo "a11y: $(adb shell settings get secure enabled_accessibility_services)" | tee -a "$OUT/screen.txt"
+adb shell dumpsys accessibility | grep -i -A2 "spark\|Bound services\|Enabled services" | head -12 | tee -a "$OUT/screen.txt"
 adb shell am start -n $PKG/.MainActivity
 sleep 5
 dump_ui() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/ui.xml" >/dev/null; }
@@ -156,7 +171,7 @@ for try in 1 2 3 4 5; do
   E=$(grep -o 'class="android.widget.EditText"[^>]*bounds="[^"]*"' "$OUT/ui.xml" | head -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]*' | tr '\n' ' ')
   echo "try $try: popup [$C] text box [$E]" | tee -a "$OUT/screen.txt"
   if [ -n "$C" ]; then tap_bounds "$C"; sleep 4; continue; fi
-  if [ -n "$E" ]; then tap_bounds "$E"; break; fi
+  if [ -n "$E" ]; then read B1 B2 B3 B4 <<< "$E"; adb shell input tap $((B1 + 60)) $(((B2 + B4) / 2)); break; fi
   sleep 3
 done
 sleep 4
