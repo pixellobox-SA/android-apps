@@ -65,7 +65,7 @@ adb shell id | tee -a "$OUT/screen.txt"
 TMAX=32767
 rx() { echo $(( $1 * TMAX / (SWW - 1) )); }
 ry() { echo $(( $1 * TMAX / (SHH - 1) )); }
-down_ev() { echo "sendevent $T 3 47 0; sendevent $T 3 57 7; sendevent $T 3 53 $(rx $1); sendevent $T 3 54 $(ry $2); sendevent $T 1 330 1; sendevent $T 0 0 0"; }
+down_ev() { echo "sendevent $T 3 47 0; sendevent $T 3 57 7; sendevent $T 3 53 $(rx $1); sendevent $T 3 54 $(ry $2); sendevent $T 3 58 80; sendevent $T 3 48 6; sendevent $T 1 330 1; sendevent $T 0 0 0"; }
 move_ev() { echo "sendevent $T 3 53 $(rx $1); sendevent $T 3 54 $(ry $2); sendevent $T 0 0 0"; }
 up_ev() { echo "sendevent $T 3 57 -1; sendevent $T 1 330 0; sendevent $T 0 0 0"; }
 T=""
@@ -146,13 +146,13 @@ adb shell input swipe $CX $CY $((W / 2)) $((H * 82 / 100)) 2500
 sleep 2
 echo "before keyboard: $(grep_log dragend)" | tee -a "$OUT/screen.txt"
 shot 12-low-before-keyboard
-adb shell am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact
+adb shell am start -n $PKG/.MainActivity
 sleep 5
 dump_ui() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/ui.xml" >/dev/null; }
 tap_bounds() { read B1 B2 B3 B4 <<< "$1"; [ -n "$B4" ] && adb shell input tap $(((B1 + B3) / 2)) $(((B2 + B4) / 2)); }
 for try in 1 2 3 4 5; do
   dump_ui
-  C=$(grep -o 'text="CANCEL"[^>]*bounds="[^"]*"' "$OUT/ui.xml" | head -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]*' | tr '\n' ' ')
+  C=$(grep -o 'text="\(CANCEL\|Wait\)"[^>]*bounds="[^"]*"' "$OUT/ui.xml" | head -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]*' | tr '\n' ' ')
   E=$(grep -o 'class="android.widget.EditText"[^>]*bounds="[^"]*"' "$OUT/ui.xml" | head -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]*' | tr '\n' ' ')
   echo "try $try: popup [$C] text box [$E]" | tee -a "$OUT/screen.txt"
   if [ -n "$C" ]; then tap_bounds "$C"; sleep 4; continue; fi
