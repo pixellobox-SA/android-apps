@@ -202,6 +202,15 @@ class BuddyService : Service() {
         }
     }
 
+    /** Step out of the way (e.g. while the reply box is open) and come back after. */
+    fun setAway(away: Boolean) {
+        if (!shown) return
+        mascot.visibility = if (away) View.INVISIBLE else View.VISIBLE
+        mp.flags = if (away) mp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                   else mp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        try { wm.updateViewLayout(mascot, mp) } catch (e: Exception) { }
+    }
+
     fun hideBubble() {
         if (bubbleShown) {
             try { wm.removeView(bubble) } catch (e: Exception) { }
@@ -260,6 +269,7 @@ class BuddyService : Service() {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (dragging) {
                         dragging = false
+                        android.util.Log.d("Spark", "dragend ${x.toInt()} ${y.toInt()}")
                         if (!busy) mascot.mood = MascotView.Mood.HAPPY
                         wanderWait = 15f + rand.nextFloat() * 20f
                     } else if (e.actionMasked == MotionEvent.ACTION_UP) {

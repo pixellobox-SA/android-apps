@@ -66,6 +66,16 @@ class ReplyActivity : Activity() {
         render()
     }
 
+    override fun onResume() {
+        super.onResume()
+        BuddyService.instance?.setAway(true)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        BuddyService.instance?.setAway(false)
+    }
+
     private fun render(thinking: Boolean = false) {
         log.removeAllViews()
         val turns = Chat.snapshot()

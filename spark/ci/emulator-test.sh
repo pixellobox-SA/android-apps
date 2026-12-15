@@ -34,16 +34,22 @@ echo "mascot: $MX $MY $MS" | tee -a "$OUT/screen.txt"
 CX=$((MX + MS / 2)); CY=$((MY + MS / 2))
 
 # 3. drag her around while recording (to check the hair-in-the-wind animation)
-adb shell screenrecord --time-limit 10 /sdcard/drag.mp4 &
+adb shell screenrecord --time-limit 14 /sdcard/drag.mp4 &
 REC=$!
-sleep 1.5
-adb shell input swipe $CX $CY $((CX - 450)) $((CY - 500)) 1600
-sleep 1.5
-adb shell input swipe $((CX - 450)) $((CY - 500)) $CX $CY 700
 sleep 4
+adb shell input swipe $CX $CY $((CX - 450)) $((CY - 500)) 2500
+sleep 2
+shot 4a-after-drag
+D=$(adb logcat -d -s Spark:D | grep " dragend " | tail -1)
+echo "after drag 1: $D" | tee -a "$OUT/screen.txt"
+adb shell input swipe $((CX - 450)) $((CY - 500)) $CX $CY 1200
 wait $REC
 sleep 1
 adb pull /sdcard/drag.mp4 "$OUT/drag.mp4"
+D=$(adb logcat -d -s Spark:D | grep " dragend " | tail -1 | awk '{print $(NF-1), $NF}')
+echo "after drag 2: $D" | tee -a "$OUT/screen.txt"
+read DX DY <<< "$D"
+if [ -n "$DX" ]; then CX=$((DX + MS / 2)); CY=$((DY + MS / 2)); fi
 shot 4-after-drag
 
 # 4. tap her: she should hide, grab the screen, think, then show a bubble
